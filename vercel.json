@@ -1,13 +1,17 @@
 {
-  "functions": {
-    "main.py": {
-      "includeFiles": "static/**"
-    }
-  },
-  "rewrites": [
+  "builds": [
     {
-      "source": "/(.*)",
-      "destination": "/main.py"
+      "src": "main.py",
+      "use": "@vercel/python",
+      "config": {
+        "includeFiles": ["static/**"]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "main.py"
     }
   ]
 }
