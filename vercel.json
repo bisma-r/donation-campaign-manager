@@ -1,0 +1,13 @@
+{
+  "functions": {
+    "main.py": {
+      "includeFiles": "static/**"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/main.py"
+    }
+  ]
+}

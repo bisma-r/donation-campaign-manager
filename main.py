@@ -1,6 +1,6 @@
 import os
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal, Optional
 
 from bson import ObjectId
@@ -17,43 +17,50 @@ from pymongo.errors import PyMongoError
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# Configuration & Database Setup
+# Configuration & Lazy Database Setup (Serverless-Safe)
 # ---------------------------------------------------------------------------
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
-DB_NAME = os.getenv("DB_NAME", "donation_db")
-ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
 
-client: Optional[MongoClient] = None
-db = None
-campaigns_col = None
-donations_col = None
+MONGO_URI = os.getenv("MONGO_URI", "").strip().strip('"').strip("'")
+DB_NAME = os.getenv("DB_NAME", "donation_db").strip()
+ADMIN_PIN = os.getenv("ADMIN_PIN", "1234").strip()
+
+_client: Optional[MongoClient] = None
+_indexes_created = False
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global client, db, campaigns_col, donations_col
-    client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
-    db = client[DB_NAME]
+def get_collections():
+    global _client, _indexes_created
+    if not MONGO_URI:
+        raise HTTPException(
+            status_code=500,
+            detail="MONGO_URI environment variable is missing in Vercel settings.",
+        )
+    if _client is None:
+        _client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
+
+    db = _client[DB_NAME]
     campaigns_col = db["campaigns"]
     donations_col = db["donations"]
 
-    # Create compound & sorting indexes for sub-second queries
-    campaigns_col.create_index([("status", ASCENDING), ("category", ASCENDING)])
-    campaigns_col.create_index([("created_at", DESCENDING)])
-    donations_col.create_index([("campaign_id", ASCENDING), ("donated_at", DESCENDING)])
-    donations_col.create_index([("donated_at", DESCENDING)])
+    if not _indexes_created:
+        try:
+            campaigns_col.create_index([("status", ASCENDING), ("category", ASCENDING)])
+            campaigns_col.create_index([("created_at", DESCENDING)])
+            donations_col.create_index([("campaign_id", ASCENDING), ("donated_at", DESCENDING)])
+            donations_col.create_index([("donated_at", DESCENDING)])
+            _indexes_created = True
+        except PyMongoError:
+            pass
 
-    yield
-
-    if client:
-        client.close()
+    return _client, campaigns_col, donations_col
 
 
 app = FastAPI(
     title="Donation Campaign Manager API",
     description="Real-time community fundraising & analytics backed by MongoDB",
     version="1.0.0",
-    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -64,9 +71,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Ensure static directory exists so server boots cleanly before index.html is added
-os.makedirs("static", exist_ok=True)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # ---------------------------------------------------------------------------
@@ -78,12 +84,12 @@ PaymentMethodType = Literal["Card", "Bank Transfer", "Easypaisa/JazzCash"]
 
 
 class CampaignCreate(BaseModel):
-    title: str = Field(..., min_length=3, max_length=120, examples=["Flood Relief Ration Drive"])
+    title: str = Field(..., min_length=3, max_length=120)
     description: str = Field(..., min_length=10, max_length=1500)
     category: CategoryType
-    goal_amount: float = Field(..., gt=0, examples=[250000.0])
-    deadline: str = Field(..., examples=["2026-12-31"])
-    organizer_name: str = Field(..., min_length=2, max_length=80, examples=["Bahria Welfare Society"])
+    goal_amount: float = Field(..., gt=0)
+    deadline: str
+    organizer_name: str = Field(..., min_length=2, max_length=80)
 
 
 class CampaignStatusUpdate(BaseModel):
@@ -93,7 +99,7 @@ class CampaignStatusUpdate(BaseModel):
 class DonationCreate(BaseModel):
     donor_name: Optional[str] = Field(default="Anonymous", max_length=80)
     is_anonymous: bool = Field(default=False)
-    amount: float = Field(..., gt=0, examples=[2500.0])
+    amount: float = Field(..., gt=0)
     payment_method: PaymentMethodType = Field(default="Easypaisa/JazzCash")
     message: Optional[str] = Field(default="", max_length=300)
 
@@ -116,7 +122,6 @@ def parse_object_id(id_str: str) -> ObjectId:
 
 
 def serialize_doc(doc: dict) -> dict:
-    """Convert MongoDB document ObjectId and datetime fields into JSON-safe values."""
     if not doc:
         return doc
     result = dict(doc)
@@ -143,12 +148,12 @@ def verify_admin_pin(x_admin_pin: Optional[str] = Header(default=None)):
 # ---------------------------------------------------------------------------
 @app.get("/", include_in_schema=False)
 def serve_frontend():
-    index_path = os.path.join("static", "index.html")
-    if os.path.exists(index_path):
-        return FileResponse(index_path)
+    index_path = STATIC_DIR / "index.html"
+    if index_path.is_file():
+        return FileResponse(str(index_path))
     return JSONResponse(
         {
-            "message": "Backend is running! Add static/index.html or test APIs at /docs.",
+            "message": "Backend is running! Test APIs at /docs.",
             "docs_url": "/docs",
         }
     )
@@ -157,6 +162,7 @@ def serve_frontend():
 @app.get("/api/health", tags=["System"])
 def health_check():
     try:
+        client, _, _ = get_collections()
         client.admin.command("ping")
         return {"status": "healthy", "database": DB_NAME}
     except PyMongoError as exc:
@@ -175,10 +181,11 @@ def verify_pin_endpoint(payload: PinVerifyRequest):
 # ---------------------------------------------------------------------------
 @app.get("/api/campaigns", tags=["Campaigns"])
 def list_campaigns(
-    category: Optional[str] = Query(default=None, description="Filter by category"),
-    campaign_status: Optional[str] = Query(default=None, alias="status", description="Filter by status"),
-    search: Optional[str] = Query(default=None, description="Search title or description"),
+    category: Optional[str] = Query(default=None),
+    campaign_status: Optional[str] = Query(default=None, alias="status"),
+    search: Optional[str] = Query(default=None),
 ):
+    _, campaigns_col, _ = get_collections()
     query: dict = {}
 
     if category and category.lower() != "all":
@@ -200,6 +207,7 @@ def create_campaign(
     payload: CampaignCreate,
     _: None = Depends(verify_admin_pin),
 ):
+    _, campaigns_col, _ = get_collections()
     now = datetime.now(timezone.utc)
     campaign_doc = {
         "title": payload.title.strip(),
@@ -224,6 +232,7 @@ def update_campaign_status(
     payload: CampaignStatusUpdate,
     _: None = Depends(verify_admin_pin),
 ):
+    _, campaigns_col, _ = get_collections()
     oid = parse_object_id(campaign_id)
     updated = campaigns_col.find_one_and_update(
         {"_id": oid},
@@ -240,12 +249,12 @@ def delete_campaign(
     campaign_id: str,
     _: None = Depends(verify_admin_pin),
 ):
+    _, campaigns_col, donations_col = get_collections()
     oid = parse_object_id(campaign_id)
     deleted = campaigns_col.delete_one({"_id": oid})
     if deleted.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Campaign not found")
 
-    # Clean up associated donation records for this campaign
     donations_result = donations_col.delete_many({"campaign_id": campaign_id})
     return {
         "deleted": True,
@@ -259,6 +268,7 @@ def delete_campaign(
 # ---------------------------------------------------------------------------
 @app.post("/api/campaigns/{campaign_id}/donate", status_code=status.HTTP_201_CREATED, tags=["Donations"])
 def donate_to_campaign(campaign_id: str, payload: DonationCreate):
+    _, campaigns_col, donations_col = get_collections()
     oid = parse_object_id(campaign_id)
     campaign = campaigns_col.find_one({"_id": oid})
 
@@ -272,7 +282,6 @@ def donate_to_campaign(campaign_id: str, payload: DonationCreate):
     donation_amount = round(float(payload.amount), 2)
     now = datetime.now(timezone.utc)
 
-    # 1. Insert immutable transaction record into donations collection
     donation_doc = {
         "campaign_id": campaign_id,
         "campaign_title": campaign["title"],
@@ -285,7 +294,6 @@ def donate_to_campaign(campaign_id: str, payload: DonationCreate):
     inserted = donations_col.insert_one(donation_doc)
     donation_doc["_id"] = inserted.inserted_id
 
-    # 2. Atomically increment raised_amount and donor_count via $inc
     updated_campaign = campaigns_col.find_one_and_update(
         {"_id": oid},
         {
@@ -297,7 +305,6 @@ def donate_to_campaign(campaign_id: str, payload: DonationCreate):
         return_document=ReturnDocument.AFTER,
     )
 
-    # 3. Auto-mark campaign as completed once goal is reached
     if (
         updated_campaign
         and updated_campaign["status"] == "active"
@@ -320,6 +327,7 @@ def get_campaign_donations(
     campaign_id: str,
     limit: int = Query(default=25, ge=1, le=100),
 ):
+    _, _, donations_col = get_collections()
     parse_object_id(campaign_id)
     cursor = (
         donations_col.find({"campaign_id": campaign_id})
@@ -334,7 +342,8 @@ def get_campaign_donations(
 # ---------------------------------------------------------------------------
 @app.get("/api/stats", tags=["Analytics"])
 def get_analytics_stats():
-    # Pipeline 1: Category-wise breakdown ($group + $sort)
+    _, campaigns_col, donations_col = get_collections()
+
     category_pipeline = [
         {
             "$group": {
@@ -359,7 +368,6 @@ def get_analytics_stats():
         for item in by_category_raw
     ]
 
-    # Pipeline 2: Global KPIs across all campaigns
     global_pipeline = [
         {
             "$group": {
@@ -400,11 +408,9 @@ def get_analytics_stats():
         }
     )
 
-    # Pipeline 3: Top 5 funded campaigns
     top_campaigns_cursor = campaigns_col.find().sort("raised_amount", DESCENDING).limit(5)
     top_campaigns = [serialize_doc(doc) for doc in top_campaigns_cursor]
 
-    # Pipeline 4: Recent 10 donations across the platform
     recent_donations_cursor = donations_col.find().sort("donated_at", DESCENDING).limit(10)
     recent_donations = [serialize_doc(doc) for doc in recent_donations_cursor]
 
