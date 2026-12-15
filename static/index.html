@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Donation Campaign Manager</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in { animation: fadeIn 0.2s ease-out forwards; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all"></div>
+
+  <!-- Top Navigation Bar -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-lg shadow-sm">
+          ♥
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900 leading-tight">Community Fundraiser</h1>
+          <p class="text-xs text-slate-500 hidden sm:block">Real-Time Transparent Donation Tracker</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2.5">
+        <button
+          id="newCampaignBtn"
+          onclick="openCreateModal()"
+          class="hidden items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-3.5 py-2 rounded-lg shadow-sm transition cursor-pointer"
+        >
+          <span>+</span> New Campaign
+        </button>
+
+        <button
+          id="organizerToggleBtn"
+          onclick="handleOrganizerToggle()"
+          class="flex items-center gap-2 text-sm font-semibold px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition cursor-pointer"
+        >
+          <span id="organizerDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span id="organizerBtnLabel">Organizer Mode</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
+
+    <!-- Top KPI Strip (Populated from GET /api/stats) -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Total Raised</p>
+        <p id="kpiTotalRaised" class="text-2xl font-extrabold text-emerald-600 mt-1">PKR 0</p>
+        <p id="kpiGoalSub" class="text-xs text-slate-500 mt-1">of PKR 0 combined goal</p>
+      </div>
+
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Active Campaigns</p>
+        <p id="kpiActiveCampaigns" class="text-2xl font-extrabold text-slate-900 mt-1">0</p>
+        <p id="kpiCompletedSub" class="text-xs text-slate-500 mt-1">0 completed so far</p>
+      </div>
+
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Total Donations</p>
+        <p id="kpiTotalDonations" class="text-2xl font-extrabold text-slate-900 mt-1">0</p>
+        <p class="text-xs text-slate-500 mt-1">Verified community pledges</p>
+      </div>
+
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Top Category</p>
+        <p id="kpiTopCategory" class="text-2xl font-extrabold text-indigo-600 mt-1 truncate">N/A</p>
+        <p id="kpiTopCategorySub" class="text-xs text-slate-500 mt-1">Highest funded sector</p>
+      </div>
+    </section>
+
+    <!-- Category Analytics Strip (MongoDB $group Aggregation Breakdown) -->
+    <section id="categoryAnalyticsSection" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm hidden">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-bold text-slate-800">Funds Raised by Category (Live Aggregation)</h2>
+        <span class="text-xs text-slate-400">MongoDB $group Pipeline</span>
+      </div>
+      <div id="categoryBreakdownGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+    </section>
+
+    <!-- Search & Filter Controls -->
+    <section class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+      <!-- Category Pills -->
+      <div id="categoryFilters" class="flex flex-wrap gap-1.5">
+        <button data-cat="All" onclick="setCategoryFilter('All')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white cursor-pointer">All</button>
+        <button data-cat="Education" onclick="setCategoryFilter('Education')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer">Education</button>
+        <button data-cat="Healthcare" onclick="setCategoryFilter('Healthcare')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer">Healthcare</button>
+        <button data-cat="Disaster Relief" onclick="setCategoryFilter('Disaster Relief')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer">Disaster Relief</button>
+        <button data-cat="Community" onclick="setCategoryFilter('Community')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer">Community</button>
+      </div>
+
+      <!-- Status Filter + Search Input -->
+      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+        <select
+          id="statusFilter"
+          onchange="fetchCampaigns()"
+          class="text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        >
+          <option value="All">Status: All</option>
+          <option value="active">Active Only</option>
+          <option value="completed">Completed</option>
+          <option value="closed">Closed</option>
+        </select>
+
+        <div class="relative">
+          <input
+            id="searchInput"
+            type="text"
+            placeholder="Search campaigns..."
+            oninput="debouncedSearch()"
+            class="w-full sm:w-64 text-xs bg-slate-50 border border-slate-300 rounded-lg pl-3 pr-8 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <span class="absolute right-2.5 top-2 text-slate-400 text-xs">⌕</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Campaign Grid -->
+    <section>
+      <div id="campaignGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div id="emptyState" class="hidden bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center">
+        <p class="text-slate-600 font-semibold">No campaigns match your filters.</p>
+        <p class="text-xs text-slate-400 mt-1">Try resetting filters or switch to Organizer Mode to launch a new campaign.</p>
+      </div>
+    </section>
+
+    <!-- Recent Platform-Wide Donations Feed -->
+    <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-bold text-slate-800">Recent Community Contributions</h2>
+        <span class="text-xs text-emerald-600 font-medium">● Live Feed</span>
+      </div>
+      <div id="recentDonationsFeed" class="divide-y divide-slate-100 text-sm">
+        <p class="text-xs text-slate-400 py-3">No donations recorded yet.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== MODAL 1: DONATE MODAL ==================== -->
+  <div id="donateModal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl animate-fade-in">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-wider text-emerald-600">Make a Contribution</span>
+          <h3 id="donateModalTitle" class="text-lg font-bold text-slate-900 mt-0.5">Campaign Title</h3>
+          <p id="donateModalProgressText" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button onclick="closeModal('donateModal')" class="text-slate-400 hover:text-slate-700 text-xl leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <form id="donateForm" onsubmit="submitDonation(event)" class="mt-4 space-y-4">
+        <input type="hidden" id="donateCampaignId" />
+
+        <!-- Quick-select Amounts -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Select Amount (PKR)</label>
+          <div class="grid grid-cols-4 gap-2 mb-2">
+            <button type="button" onclick="selectPresetAmount(500)" class="preset-amt-btn py-2 text-xs font-bold rounded-lg border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 cursor-pointer">500</button>
+            <button type="button" onclick="selectPresetAmount(1000)" class="preset-amt-btn py-2 text-xs font-bold rounded-lg border border-emerald-500 bg-emerald-50 text-emerald-700 cursor-pointer">1,000</button>
+            <button type="button" onclick="selectPresetAmount(5000)" class="preset-amt-btn py-2 text-xs font-bold rounded-lg border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 cursor-pointer">5,000</button>
+            <button type="button" onclick="selectPresetAmount(10000)" class="preset-amt-btn py-2 text-xs font-bold rounded-lg border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 cursor-pointer">10,000</button>
+          </div>
+          <input
+            id="donateAmount"
+            type="number"
+            min="1"
+            step="any"
+            required
+            value="1000"
+            placeholder="Enter custom amount in PKR"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+        </div>
+
+        <!-- Donor Name & Anonymous Toggle -->
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label for="donorName" class="text-xs font-semibold text-slate-700">Your Name</label>
+            <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+              <input id="donateAnonymous" type="checkbox" onchange="toggleAnonymousInput()" class="rounded text-emerald-600 focus:ring-emerald-500" />
+              Donate Anonymously
+            </label>
+          </div>
+          <input
+            id="donorName"
+            type="text"
+            maxlength="80"
+            placeholder="e.g., Ayesha Khan"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+        </div>
+
+        <!-- Payment Method -->
+        <div>
+          <label for="paymentMethod" class="block text-xs font-semibold text-slate-700 mb-1">Payment Method</label>
+          <select
+            id="paymentMethod"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            <option value="Easypaisa/JazzCash">Easypaisa / JazzCash</option>
+            <option value="Bank Transfer">Bank Transfer (IBFT)</option>
+            <option value="Card">Debit / Credit Card</option>
+          </select>
+        </div>
+
+        <!-- Optional Message -->
+        <div>
+          <label for="donateMessage" class="block text-xs font-semibold text-slate-700 mb-1">Message of Support (Optional)</label>
+          <textarea
+            id="donateMessage"
+            rows="2"
+            maxlength="300"
+            placeholder="Write an encouraging note for the community..."
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          ></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('donateModal')" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Cancel</button>
+          <button id="donateSubmitBtn" type="submit" class="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm cursor-pointer">
+            Confirm Donation
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: VIEW DONORS MODAL ==================== -->
+  <div id="donorsModal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl animate-fade-in flex flex-col max-h-[85vh]">
+      <div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-wider text-indigo-600">Contributor Wall</span>
+          <h3 id="donorsModalTitle" class="text-lg font-bold text-slate-900 mt-0.5">Campaign Donors</h3>
+        </div>
+        <button onclick="closeModal('donorsModal')" class="text-slate-400 hover:text-slate-700 text-xl leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <div id="donorsListContainer" class="py-4 overflow-y-auto space-y-3 flex-1">
+        <p class="text-sm text-slate-400 text-center py-6">Loading donors...</p>
+      </div>
+
+      <div class="pt-3 border-t border-slate-100 flex justify-end">
+        <button onclick="closeModal('donorsModal')" class="px-4 py-2 text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: ORGANIZER PIN MODAL ==================== -->
+  <div id="pinModal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl animate-fade-in">
+      <div class="flex items-start justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900">Unlock Organizer Mode</h3>
+          <p class="text-xs text-slate-500 mt-1">Enter the Admin PIN to create, update, or remove campaigns.</p>
+        </div>
+        <button onclick="closeModal('pinModal')" class="text-slate-400 hover:text-slate-700 text-xl leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <form onsubmit="verifyAdminPin(event)" class="mt-4 space-y-4">
+        <input
+          id="adminPinInput"
+          type="password"
+          required
+          placeholder="Enter Admin PIN (e.g. 1234)"
+          class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-slate-900"
+        />
+        <div class="flex justify-end gap-2">
+          <button type="button" onclick="closeModal('pinModal')" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 text-sm font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer">Unlock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: CREATE CAMPAIGN MODAL ==================== -->
+  <div id="createModal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl animate-fade-in max-h-[90vh] overflow-y-auto">
+      <div class="flex items-start justify-between">
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-wider text-emerald-600">Organizer Console</span>
+          <h3 class="text-lg font-bold text-slate-900 mt-0.5">Launch New Fundraising Campaign</h3>
+        </div>
+        <button onclick="closeModal('createModal')" class="text-slate-400 hover:text-slate-700 text-xl leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <form id="createCampaignForm" onsubmit="submitCreateCampaign(event)" class="mt-4 space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Campaign Title</label>
+          <input id="campTitle" type="text" required minlength="3" maxlength="120" placeholder="e.g., Flood Relief Ration Drive" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+            <select id="campCategory" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              <option value="Education">Education</option>
+              <option value="Healthcare">Healthcare</option>
+              <option value="Disaster Relief">Disaster Relief</option>
+              <option value="Community">Community</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Target Goal (PKR)</label>
+            <input id="campGoal" type="number" required min="100" step="any" placeholder="250000" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Organizer Name</label>
+            <input id="campOrganizer" type="text" required minlength="2" maxlength="80" placeholder="e.g., Bahria Welfare Society" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Target Deadline</label>
+            <input id="campDeadline" type="date" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Campaign Description</label>
+          <textarea id="campDescription" rows="3" required minlength="10" maxlength="1500" placeholder="Explain who this campaign helps and how funds will be utilized..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('createModal')" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Cancel</button>
+          <button type="submit" class="px-5 py-2 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm cursor-pointer">Create Campaign</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== JAVASCRIPT LOGIC ==================== -->
+  <script>
+    // State
+    let selectedCategory = "All";
+    let campaignsCache = [];
+    let adminPin = sessionStorage.getItem("admin_pin") || null;
+    let searchTimer = null;
+
+    // Helpers
+    function escapeHtml(value) {
+      if (value === null || value === undefined) return "";
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function formatPKR(amount) {
+      return "PKR " + Number(amount || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    }
+
+    function formatDateTime(isoString) {
+      if (!isoString) return "";
+      const date = new Date(isoString);
+      return date.toLocaleDateString("en-PK", { month: "short", day: "numeric", year: "numeric" });
+    }
+
+    function showToast(message, isError = false) {
+      const toast = document.getElementById("toast");
+      toast.textContent = message;
+      toast.className = `fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all ${
+        isError ? "bg-rose-600" : "bg-slate-900"
+      }`;
+      toast.classList.remove("hidden");
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => toast.classList.add("hidden"), 3200);
+    }
+
+    function openModal(id) {
+      document.getElementById(id).classList.remove("hidden");
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add("hidden");
+    }
+
+    function getCategoryBadgeStyle(category) {
+      const styles = {
+        "Education": "bg-blue-50 text-blue-700 border-blue-200",
+        "Healthcare": "bg-rose-50 text-rose-700 border-rose-200",
+        "Disaster Relief": "bg-amber-50 text-amber-800 border-amber-200",
+        "Community": "bg-emerald-50 text-emerald-700 border-emerald-200"
+      };
+      return styles[category] || "bg-slate-100 text-slate-700 border-slate-200";
+    }
+
+    function getStatusBadge(status) {
+      if (status === "completed") {
+        return `<span class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-100 text-emerald-800">✓ Goal Reached</span>`;
+      }
+      if (status === "closed") {
+        return `<span class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-slate-200 text-slate-700">Closed</span>`;
+      }
+      return `<span class="px-2 py-0.5 text-[11px] font-bold rounded-full bg-sky-100 text-sky-800">Active</span>`;
+    }
+
+    // Organizer Mode UI Sync
+    function syncOrganizerUI() {
+      const isAdmin = Boolean(adminPin);
+      const newBtn = document.getElementById("newCampaignBtn");
+      const toggleBtn = document.getElementById("organizerToggleBtn");
+      const dot = document.getElementById("organizerDot");
+      const label = document.getElementById("organizerBtnLabel");
+
+      if (isAdmin) {
+        newBtn.classList.remove("hidden");
+        newBtn.classList.add("inline-flex");
+        toggleBtn.className = "flex items-center gap-2 text-sm font-semibold px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 transition cursor-pointer";
+        dot.className = "w-2 h-2 rounded-full bg-amber-500";
+        label.textContent = "Organizer Active (Exit)";
+      } else {
+        newBtn.classList.add("hidden");
+        newBtn.classList.remove("inline-flex");
+        toggleBtn.className = "flex items-center gap-2 text-sm font-semibold px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition cursor-pointer";
+        dot.className = "w-2 h-2 rounded-full bg-slate-400";
+        label.textContent = "Organizer Mode";
+      }
+    }
+
+    function handleOrganizerToggle() {
+      if (adminPin) {
+        adminPin = null;
+        sessionStorage.removeItem("admin_pin");
+        syncOrganizerUI();
+        renderCampaignGrid(campaignsCache);
+        showToast("Exited Organizer Mode");
+      } else {
+        document.getElementById("adminPinInput").value = "";
+        openModal("pinModal");
+        setTimeout(() => document.getElementById("adminPinInput").focus(), 50);
+      }
+    }
+
+    async function verifyAdminPin(event) {
+      event.preventDefault();
+      const pin = document.getElementById("adminPinInput").value.trim();
+      try {
+        const res = await fetch("/api/admin/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin })
+        });
+        if (!res.ok) {
+          showToast("Incorrect Admin PIN", true);
+          return;
+        }
+        adminPin = pin;
+        sessionStorage.setItem("admin_pin", pin);
+        closeModal("pinModal");
+        syncOrganizerUI();
+        renderCampaignGrid(campaignsCache);
+        showToast("Organizer Mode unlocked");
+      } catch (err) {
+        showToast("Failed to verify PIN", true);
+      }
+    }
+
+    // Fetch & Render KPIs + Aggregation Analytics (GET /api/stats)
+    async function fetchStats() {
+      try {
+        const res = await fetch("/api/stats");
+        if (!res.ok) return;
+        const data = await res.json();
+        const s = data.summary;
+
+        document.getElementById("kpiTotalRaised").textContent = formatPKR(s.total_raised);
+        document.getElementById("kpiGoalSub").textContent = `of ${formatPKR(s.total_goal)} combined goal`;
+        document.getElementById("kpiActiveCampaigns").textContent = s.active_campaigns;
+        document.getElementById("kpiCompletedSub").textContent = `${s.completed_campaigns} completed of ${s.total_campaigns} total`;
+        document.getElementById("kpiTotalDonations").textContent = s.total_donors;
+        document.getElementById("kpiTopCategory").textContent = s.top_category || "N/A";
+
+        // Render Category Aggregation Cards
+        const catSection = document.getElementById("categoryAnalyticsSection");
+        const catGrid = document.getElementById("categoryBreakdownGrid");
+        if (data.by_category && data.by_category.length > 0) {
+          catSection.classList.remove("hidden");
+          catGrid.innerHTML = data.by_category.map(item => {
+            const pct = item.total_goal > 0 ? Math.min(100, Math.round((item.total_raised / item.total_goal) * 100)) : 0;
+            return `
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div class="flex items-center justify-between text-xs font-bold text-slate-700">
+                  <span>${escapeHtml(item.category)}</span>
+                  <span class="text-emerald-600">${pct}%</span>
+                </div>
+                <p class="text-sm font-extrabold text-slate-900 mt-1">${formatPKR(item.total_raised)}</p>
+                <div class="w-full bg-slate-200 h-1.5 rounded-full mt-2 overflow-hidden">
+                  <div class="bg-emerald-500 h-full rounded-full" style="width: ${pct}%"></div>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-1.5">${item.campaign_count} campaigns · ${item.donor_count} donations</p>
+              </div>
+            `;
+          }).join("");
+        } else {
+          catSection.classList.add("hidden");
+        }
+
+        // Render Recent Platform Donations Feed
+        const feedEl = document.getElementById("recentDonationsFeed");
+        if (data.recent_donations && data.recent_donations.length > 0) {
+          feedEl.innerHTML = data.recent_donations.slice(0, 6).map(d => `
+            <div class="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <div>
+                <span class="font-semibold text-slate-800">${escapeHtml(d.donor_name)}</span>
+                <span class="text-slate-500">donated</span>
+                <span class="font-bold text-emerald-600">${formatPKR(d.amount)}</span>
+                <span class="text-slate-500">to</span>
+                <span class="font-medium text-slate-700">${escapeHtml(d.campaign_title)}</span>
+                ${d.message ? `<span class="text-xs text-slate-400 italic ml-1">— "${escapeHtml(d.message)}"</span>` : ""}
+              </div>
+              <div class="text-xs text-slate-400 shrink-0">
+                ${escapeHtml(d.payment_method)} · ${formatDateTime(d.donated_at)}
+              </div>
+            </div>
+          `).join("");
+        } else {
+          feedEl.innerHTML = `<p class="text-xs text-slate-400 py-3">No donations recorded yet. Be the first to contribute!</p>`;
+        }
+      } catch (err) {
+        console.error("Failed to fetch stats:", err);
+      }
+    }
+
+    // Fetch & Render Campaigns (GET /api/campaigns)
+    function setCategoryFilter(category) {
+      selectedCategory = category;
+      document.querySelectorAll(".cat-btn").forEach(btn => {
+        const active = btn.dataset.cat === category;
+        btn.className = active
+          ? "cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white cursor-pointer"
+          : "cat-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer";
+      });
+      fetchCampaigns();
+    }
+
+    function debouncedSearch() {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(fetchCampaigns, 250);
+    }
+
+    async function fetchCampaigns() {
+      const statusVal = document.getElementById("statusFilter").value;
+      const searchVal = document.getElementById("searchInput").value.trim();
+
+      const params = new URLSearchParams();
+      if (selectedCategory !== "All") params.set("category", selectedCategory);
+      if (statusVal !== "All") params.set("status", statusVal);
+      if (searchVal) params.set("search", searchVal);
+
+      try {
+        const res = await fetch(`/api/campaigns?${params.toString()}`);
+        if (!res.ok) return;
+        campaignsCache = await res.json();
+        renderCampaignGrid(campaignsCache);
+      } catch (err) {
+        console.error("Failed to fetch campaigns:", err);
+      }
+    }
+
+    function renderCampaignGrid(campaigns) {
+      const grid = document.getElementById("campaignGrid");
+      const empty = document.getElementById("emptyState");
+      const isAdmin = Boolean(adminPin);
+
+      if (!campaigns || campaigns.length === 0) {
+        grid.innerHTML = "";
+        empty.classList.remove("hidden");
+        return;
+      }
+
+      empty.classList.add("hidden");
+      grid.innerHTML = campaigns.map(c => {
+        const pct = c.goal_amount > 0 ? Math.min(100, (c.raised_amount / c.goal_amount) * 100) : 0;
+        const pctLabel = pct.toFixed(1).replace(/\.0$/, "");
+        const isClosed = c.status === "closed";
+
+        return `
+          <article class="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col justify-between p-5">
+            <div>
+              <!-- Top Badges -->
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full border ${getCategoryBadgeStyle(c.category)}">
+                  ${escapeHtml(c.category)}
+                </span>
+                ${getStatusBadge(c.status)}
+              </div>
+
+              <!-- Title & Organizer -->
+              <h3 class="text-base font-bold text-slate-900 leading-snug">${escapeHtml(c.title)}</h3>
+              <p class="text-xs text-slate-500 mt-1">
+                By <span class="font-medium text-slate-700">${escapeHtml(c.organizer_name)}</span> · Deadline: ${escapeHtml(c.deadline)}
+              </p>
+
+              <!-- Description -->
+              <p class="text-sm text-slate-600 mt-3 line-clamp-3">${escapeHtml(c.description)}</p>
+            </div>
+
+            <div class="mt-5 pt-4 border-t border-slate-100">
+              <!-- Progress Bar -->
+              <div class="flex items-baseline justify-between text-xs mb-1.5">
+                <span class="font-extrabold text-slate-900 text-sm">${formatPKR(c.raised_amount)}</span>
+                <span class="text-slate-500">of ${formatPKR(c.goal_amount)} (${pctLabel}%)</span>
+              </div>
+              <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  class="h-full rounded-full transition-all duration-500 ${c.status === "completed" ? "bg-emerald-500" : "bg-emerald-600"}"
+                  style="width: ${pct}%"
+                ></div>
+              </div>
+
+              <div class="flex items-center justify-between text-xs text-slate-500 mt-2">
+                <span><strong>${c.donor_count}</strong> ${c.donor_count === 1 ? "donor" : "donors"}</span>
+                <button onclick="openDonorsModal('${c.id}')" class="text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer">
+                  View Donors →
+                </button>
+              </div>
+
+              <!-- Primary Action -->
+              <button
+                onclick="openDonateModal('${c.id}')"
+                ${isClosed ? "disabled" : ""}
+                class="mt-3.5 w-full py-2.5 px-4 rounded-xl text-sm font-bold transition ${
+                  isClosed
+                    ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+                    : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer"
+                }"
+              >
+                ${isClosed ? "Campaign Closed" : "Donate Now"}
+              </button>
+
+              <!-- Organizer Controls (Visible only in Organizer Mode) -->
+              ${isAdmin ? `
+                <div class="mt-3 pt-3 border-t border-dashed border-amber-200 flex items-center justify-between gap-2">
+                  <select
+                    onchange="updateCampaignStatus('${c.id}', this.value)"
+                    class="text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-amber-50/50 font-medium text-slate-700"
+                  >
+                    <option value="active" ${c.status === "active" ? "selected" : ""}>Status: Active</option>
+                    <option value="completed" ${c.status === "completed" ? "selected" : ""}>Status: Completed</option>
+                    <option value="closed" ${c.status === "closed" ? "selected" : ""}>Status: Closed</option>
+                  </select>
+                  <button
+                    onclick="deleteCampaign('${c.id}', '${escapeHtml(c.title).replace(/'/g, "\\'")}')"
+                    class="text-xs font-semibold text-rose-600 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ` : ""}
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    // Donate Flow
+    function openDonateModal(campaignId) {
+      const campaign = campaignsCache.find(c => c.id === campaignId);
+      if (!campaign) return;
+
+      document.getElementById("donateCampaignId").value = campaign.id;
+      document.getElementById("donateModalTitle").textContent = campaign.title;
+      document.getElementById("donateModalProgressText").textContent =
+        `Raised ${formatPKR(campaign.raised_amount)} of ${formatPKR(campaign.goal_amount)} goal`;
+
+      document.getElementById("donateAnonymous").checked = false;
+      const nameInput = document.getElementById("donorName");
+      nameInput.disabled = false;
+      nameInput.value = "";
+      document.getElementById("donateMessage").value = "";
+      selectPresetAmount(1000);
+
+      openModal("donateModal");
+    }
+
+    function selectPresetAmount(amount) {
+      document.getElementById("donateAmount").value = amount;
+      document.querySelectorAll(".preset-amt-btn").forEach(btn => {
+        const val = Number(btn.textContent.replace(/,/g, ""));
+        btn.className = val === amount
+          ? "preset-amt-btn py-2 text-xs font-bold rounded-lg border border-emerald-500 bg-emerald-50 text-emerald-700 cursor-pointer"
+          : "preset-amt-btn py-2 text-xs font-bold rounded-lg border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 cursor-pointer";
+      });
+    }
+
+    function toggleAnonymousInput() {
+      const isAnon = document.getElementById("donateAnonymous").checked;
+      const nameInput = document.getElementById("donorName");
+      nameInput.disabled = isAnon;
+      if (isAnon) nameInput.value = "";
+    }
+
+    async function submitDonation(event) {
+      event.preventDefault();
+      const campaignId = document.getElementById("donateCampaignId").value;
+      const amount = parseFloat(document.getElementById("donateAmount").value);
+      const isAnonymous = document.getElementById("donateAnonymous").checked;
+      const donorName = document.getElementById("donorName").value.trim();
+      const paymentMethod = document.getElementById("paymentMethod").value;
+      const message = document.getElementById("donateMessage").value.trim();
+
+      if (!amount || amount <= 0) {
+        showToast("Please enter a valid donation amount.", true);
+        return;
+      }
+
+      const btn = document.getElementById("donateSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "Processing...";
+
+      try {
+        const res = await fetch(`/api/campaigns/${campaignId}/donate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            donor_name: isAnonymous ? "Anonymous" : (donorName || "Anonymous"),
+            is_anonymous: isAnonymous,
+            amount,
+            payment_method: paymentMethod,
+            message
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.detail || "Donation failed.", true);
+          return;
+        }
+
+        closeModal("donateModal");
+        showToast(`Thank you! ${formatPKR(amount)} donation recorded.`);
+        await refreshAll();
+      } catch (err) {
+        showToast("Network error while submitting donation.", true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Confirm Donation";
+      }
+    }
+
+    // View Donors Modal (GET /api/campaigns/{id}/donations)
+    async function openDonorsModal(campaignId) {
+      const campaign = campaignsCache.find(c => c.id === campaignId);
+      document.getElementById("donorsModalTitle").textContent = campaign ? campaign.title : "Campaign Donors";
+      const container = document.getElementById("donorsListContainer");
+      container.innerHTML = `<p class="text-sm text-slate-400 text-center py-6">Loading contributors...</p>`;
+      openModal("donorsModal");
+
+      try {
+        const res = await fetch(`/api/campaigns/${campaignId}/donations`);
+        const donors = await res.json();
+
+        if (!res.ok || !Array.isArray(donors) || donors.length === 0) {
+          container.innerHTML = `<p class="text-sm text-slate-500 text-center py-8">No donations yet. Click "Donate Now" to be the first supporter!</p>`;
+          return;
+        }
+
+        container.innerHTML = donors.map(d => `
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-sm text-slate-900">${escapeHtml(d.donor_name)}</span>
+              <span class="font-extrabold text-sm text-emerald-600">${formatPKR(d.amount)}</span>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-slate-400 mt-1">
+              <span>via ${escapeHtml(d.payment_method)}</span>
+              <span>${formatDateTime(d.donated_at)}</span>
+            </div>
+            ${d.message ? `<p class="text-xs text-slate-600 mt-2 bg-white p-2 rounded-lg border border-slate-100">"${escapeHtml(d.message)}"</p>` : ""}
+          </div>
+        `).join("");
+      } catch (err) {
+        container.innerHTML = `<p class="text-sm text-rose-500 text-center py-6">Could not load donor list.</p>`;
+      }
+    }
+
+    // Admin Campaign Management (POST / PATCH / DELETE)
+    function openCreateModal() {
+      if (!adminPin) {
+        handleOrganizerToggle();
+        return;
+      }
+      document.getElementById("createCampaignForm").reset();
+      const defaultDate = new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0];
+      document.getElementById("campDeadline").value = defaultDate;
+      openModal("createModal");
+    }
+
+    async function submitCreateCampaign(event) {
+      event.preventDefault();
+      if (!adminPin) return;
+
+      const payload = {
+        title: document.getElementById("campTitle").value.trim(),
+        category: document.getElementById("campCategory").value,
+        goal_amount: parseFloat(document.getElementById("campGoal").value),
+        organizer_name: document.getElementById("campOrganizer").value.trim(),
+        deadline: document.getElementById("campDeadline").value,
+        description: document.getElementById("campDescription").value.trim()
+      };
+
+      try {
+        const res = await fetch("/api/campaigns", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Admin-Pin": adminPin
+          },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.detail || "Failed to create campaign", true);
+          return;
+        }
+        closeModal("createModal");
+        showToast("Campaign launched successfully!");
+        await refreshAll();
+      } catch (err) {
+        showToast("Network error creating campaign", true);
+      }
+    }
+
+    async function updateCampaignStatus(campaignId, newStatus) {
+      if (!adminPin) return;
+      try {
+        const res = await fetch(`/api/campaigns/${campaignId}/status`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Admin-Pin": adminPin
+          },
+          body: JSON.stringify({ status: newStatus })
+        });
+        if (!res.ok) {
+          showToast("Could not update status", true);
+          return;
+        }
+        showToast(`Status updated to ${newStatus}`);
+        await refreshAll();
+      } catch (err) {
+        showToast("Error updating status", true);
+      }
+    }
+
+    async function deleteCampaign(campaignId, title) {
+      if (!adminPin) return;
+      if (!confirm(`Delete "${title}" and all its recorded donations?`)) return;
+
+      try {
+        const res = await fetch(`/api/campaigns/${campaignId}`, {
+          method: "DELETE",
+          headers: { "X-Admin-Pin": adminPin }
+        });
+        if (!res.ok) {
+          showToast("Failed to delete campaign", true);
+          return;
+        }
+        showToast("Campaign deleted");
+        await refreshAll();
+      } catch (err) {
+        showToast("Error deleting campaign", true);
+      }
+    }
+
+    // Master Refresh & Boot
+    async function refreshAll() {
+      await Promise.all([fetchStats(), fetchCampaigns()]);
+    }
+
+    syncOrganizerUI();
+    refreshAll();
+  </script>
+</body>
+</html>
